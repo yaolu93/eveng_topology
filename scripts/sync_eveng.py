@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import base64
 import datetime as dt
+import difflib
 import os
 import re
 import shutil
@@ -20,6 +21,12 @@ UNL_WRAPPER = Path("/opt/unetlab/wrappers/unl_wrapper")
 REPO_DIR = Path(__file__).resolve().parent.parent
 REPO_LABS_DIR = REPO_DIR / "labs"
 REPO_CONFIGS_DIR = REPO_DIR / "configs"
+
+# Volatile Cisco IOS/IOS-XE comment lines that change without any real config edit.
+VOLATILE_CFG_LINE_PATTERNS = (
+    re.compile(r"^!\s*Last configuration change at\b.*$"),
+    re.compile(r"^!\s*NVRAM config last updated at\b.*$"),
+)
 
 
 def run_cmd(
@@ -89,19 +96,26 @@ def fix_lab_ownership(unl_path: Path) -> None:
 
 def export_running_configs(
     unl_files: list[Path], tenant: int, lab_filter: str | None = None
-) -> None:
+) -> list[str]:
+    """Export live running-configs for running labs. Returns a list of error summaries."""
+    errors: list[str] = []
     if not UNL_WRAPPER.exists():
         print(f"[warn] {UNL_WRAPPER} not found, skipping live config export.")
-        return
+        return errors
 
     running_uuids = find_running_lab_uuids(tenant)
     if not running_uuids:
         print("[info] No running EVE-NG nodes detected; syncing saved .unl files as-is.")
-        return
+        return errors
 
     for unl_path in unl_files:
         rel = unl_path.relative_to(EVENG_LABS_DIR)
-        if lab_filter and lab_filter not in (str(rel), unl_path.stem, unl_path.name):
+        if lab_filter and lab_filter not in (
+            rel.as_posix(),
+            rel.with_suffix("").as_posix(),
+            unl_path.stem,
+            unl_path.name,
+        ):
             continue
         lab_uuid = get_lab_uuid(unl_path)
         if not lab_uuid or lab_uuid not in running_uuids:
@@ -119,11 +133,15 @@ def export_running_configs(
             )
             error_lines = [ln for ln in combined.splitlines() if "ERROR:" in ln]
             if proc.returncode != 0:
-                print(f"[warn] Export exited with code {proc.returncode} for {rel}:\n{combined}")
+                msg = f"{rel}: exit {proc.returncode}: {combined}"
+                errors.append(msg)
+                print(f"[error] Export failed for {rel} (exit {proc.returncode}):\n{combined}")
             elif error_lines:
+                msg = f"{rel}: " + " | ".join(error_lines)
+                errors.append(msg)
                 print(
-                    f"[warn] Export completed for {rel} with node warnings "
-                    "(e.g. node still booting, at initial dialog, or non-default password):"
+                    f"[error] One or more nodes failed to export in {rel} "
+                    "(e.g. non-default console/enable password, still booting, or at initial dialog):"
                 )
                 for ln in error_lines:
                     print(f"  {ln}")
@@ -131,19 +149,52 @@ def export_running_configs(
                 print(f"[export] Done exporting {rel}.")
         except subprocess.TimeoutExpired:
             fix_lab_ownership(unl_path)
-            print(f"[warn] Timed out exporting {rel}; continuing with current .unl file.")
+            msg = f"{rel}: timed out after 120s"
+            errors.append(msg)
+            print(f"[error] Timed out exporting {rel}.")
+
+    return errors
 
 
-def decode_base64_config(raw_b64: str) -> str:
+def normalize_config_text(text: str, strip_volatile: bool = True) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    if strip_volatile:
+        kept_lines = [
+            ln
+            for ln in text.split("\n")
+            if not any(pat.match(ln) for pat in VOLATILE_CFG_LINE_PATTERNS)
+        ]
+        text = "\n".join(kept_lines)
+    if text and not text.endswith("\n"):
+        text += "\n"
+    return text
+
+
+def decode_base64_config(raw_b64: str, strip_volatile: bool = True) -> str:
     data = base64.b64decode(raw_b64.strip())
     try:
         text = data.decode("utf-8")
     except UnicodeDecodeError:
         text = data.decode("latin-1")
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    if text and not text.endswith("\n"):
-        text += "\n"
-    return text
+    return normalize_config_text(text, strip_volatile=strip_volatile)
+
+
+def unl_semantic_signature(unl_path: Path, strip_volatile: bool = True) -> str | None:
+    """Return a canonical string representing the .unl excluding volatile config timestamps."""
+    try:
+        root = ET.parse(unl_path).getroot()
+    except Exception:
+        return None
+
+    for cfg_el in root.findall("./objects/configs/config"):
+        raw = (cfg_el.text or "").strip()
+        if not raw:
+            continue
+        try:
+            cfg_el.text = decode_base64_config(raw, strip_volatile=strip_volatile)
+        except Exception:
+            pass
+    return ET.tostring(root, encoding="unicode")
 
 
 def render_topology_markdown(root: ET.Element, rel_unl: Path) -> str:
@@ -153,13 +204,11 @@ def render_topology_markdown(root: ET.Element, rel_unl: Path) -> str:
     version = root.attrib.get("version", "")
 
     nodes: list[dict[str, str]] = []
-    node_map: dict[str, str] = {}
     net_endpoints: dict[str, list[tuple[int, int, str, str]]] = {}
 
     for node_el in root.findall("./topology/nodes/node"):
         nid = node_el.attrib.get("id", "")
         nname = node_el.attrib.get("name", f"Node{nid}")
-        node_map[nid] = nname
         nodes.append(
             {
                 "id": nid,
@@ -256,22 +305,14 @@ def render_topology_markdown(root: ET.Element, rel_unl: Path) -> str:
     return "\n".join(lines)
 
 
-def sync_labs_and_configs(unl_files: list[Path]) -> None:
-    REPO_LABS_DIR.mkdir(parents=True, exist_ok=True)
-    REPO_CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
-
-    expected_lab_files: set[Path] = set()
-    expected_cfg_files: set[Path] = set()
-
+def build_desired_configs(
+    unl_files: list[Path], strip_volatile: bool = True
+) -> dict[Path, str]:
+    """Build mapping of desired repo-relative config paths -> UTF-8 text."""
+    desired: dict[Path, str] = {}
     for src_unl in unl_files:
         rel_unl = src_unl.relative_to(EVENG_LABS_DIR)
-        dst_unl = REPO_LABS_DIR / rel_unl
-        dst_unl.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src_unl, dst_unl)
-        expected_lab_files.add(dst_unl.resolve())
-
-        cfg_dir = REPO_CONFIGS_DIR / rel_unl.with_suffix("")
-        cfg_dir.mkdir(parents=True, exist_ok=True)
+        rel_cfg_dir = Path("configs") / rel_unl.with_suffix("")
 
         try:
             root = ET.parse(src_unl).getroot()
@@ -279,9 +320,7 @@ def sync_labs_and_configs(unl_files: list[Path]) -> None:
             print(f"[warn] Failed to parse XML for {rel_unl}: {exc}")
             continue
 
-        topo_md = cfg_dir / "TOPOLOGY.md"
-        topo_md.write_text(render_topology_markdown(root, rel_unl), encoding="utf-8")
-        expected_cfg_files.add(topo_md.resolve())
+        desired[rel_cfg_dir / "TOPOLOGY.md"] = render_topology_markdown(root, rel_unl)
 
         node_names: dict[str, str] = {}
         for node_el in root.findall("./topology/nodes/node"):
@@ -294,16 +333,108 @@ def sync_labs_and_configs(unl_files: list[Path]) -> None:
             if not cid or not raw:
                 continue
             try:
-                decoded = decode_base64_config(raw)
+                decoded = decode_base64_config(raw, strip_volatile=strip_volatile)
             except Exception as exc:
                 print(f"[warn] Failed to decode config id={cid} in {rel_unl}: {exc}")
                 continue
 
             prefix = f"{int(cid):02d}" if cid.isdigit() else sanitize_name(cid)
             nname = sanitize_name(node_names.get(cid, f"node{cid}"))
-            cfg_file = cfg_dir / f"{prefix}_{nname}.cfg"
-            cfg_file.write_text(decoded, encoding="utf-8")
-            expected_cfg_files.add(cfg_file.resolve())
+            desired[rel_cfg_dir / f"{prefix}_{nname}.cfg"] = decoded
+
+    return desired
+
+
+def preview_dry_run(unl_files: list[Path], strip_volatile: bool = True) -> int:
+    """Preview all topology and config diffs without touching repository files."""
+    desired_cfgs = build_desired_configs(unl_files, strip_volatile=strip_volatile)
+    existing_cfgs: dict[Path, str] = {}
+    if REPO_CONFIGS_DIR.is_dir():
+        for p in sorted(REPO_CONFIGS_DIR.rglob("*")):
+            if p.is_file():
+                existing_cfgs[p.relative_to(REPO_DIR)] = p.read_text(
+                    encoding="utf-8", errors="replace"
+                )
+
+    expected_labs = {Path("labs") / p.relative_to(EVENG_LABS_DIR): p for p in unl_files}
+    existing_labs = (
+        {p.relative_to(REPO_DIR): p for p in sorted(REPO_LABS_DIR.rglob("*.unl"))}
+        if REPO_LABS_DIR.is_dir()
+        else {}
+    )
+
+    lab_changes: list[str] = []
+    for rel_lab, src_unl in sorted(expected_labs.items()):
+        if rel_lab not in existing_labs:
+            lab_changes.append(f"  A  {rel_lab.as_posix()}")
+        else:
+            old_sig = unl_semantic_signature(existing_labs[rel_lab], strip_volatile)
+            new_sig = unl_semantic_signature(src_unl, strip_volatile)
+            if old_sig != new_sig:
+                lab_changes.append(f"  M  {rel_lab.as_posix()}")
+    for rel_lab in sorted(set(existing_labs.keys()) - set(expected_labs.keys())):
+        lab_changes.append(f"  D  {rel_lab.as_posix()}")
+
+    all_cfg_keys = sorted(set(existing_cfgs.keys()) | set(desired_cfgs.keys()))
+    cfg_diffs: list[str] = []
+    for key in all_cfg_keys:
+        old_txt = existing_cfgs.get(key)
+        new_txt = desired_cfgs.get(key)
+        if old_txt == new_txt:
+            continue
+        diff_lines = list(
+            difflib.unified_diff(
+                (old_txt or "").splitlines(),
+                (new_txt or "").splitlines(),
+                fromfile=f"a/{key.as_posix()}" if old_txt is not None else "/dev/null",
+                tofile=f"b/{key.as_posix()}" if new_txt is not None else "/dev/null",
+                lineterm="",
+                n=3,
+            )
+        )
+        cfg_diffs.append("\n".join(diff_lines))
+
+    if not lab_changes and not cfg_diffs:
+        print("[dry-run] No substantive topology or config changes detected.")
+        return 0
+
+    print("[dry-run] Planned changes (repository files were NOT modified):")
+    for line in lab_changes:
+        print(line)
+    if cfg_diffs:
+        print("\n--- Config & Topology Diff ---")
+        print("\n\n".join(cfg_diffs))
+    return 0
+
+
+def sync_labs_and_configs(unl_files: list[Path], strip_volatile: bool = True) -> None:
+    REPO_LABS_DIR.mkdir(parents=True, exist_ok=True)
+    REPO_CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
+
+    expected_lab_files: set[Path] = set()
+    for src_unl in unl_files:
+        rel_unl = src_unl.relative_to(EVENG_LABS_DIR)
+        dst_unl = REPO_LABS_DIR / rel_unl
+        dst_unl.parent.mkdir(parents=True, exist_ok=True)
+        expected_lab_files.add(dst_unl.resolve())
+
+        # Skip overwriting .unl if only volatile timestamp lines inside embedded configs changed.
+        if dst_unl.exists():
+            old_sig = unl_semantic_signature(dst_unl, strip_volatile=strip_volatile)
+            new_sig = unl_semantic_signature(src_unl, strip_volatile=strip_volatile)
+            if old_sig is not None and old_sig == new_sig:
+                continue
+
+        shutil.copy2(src_unl, dst_unl)
+
+    desired_cfgs = build_desired_configs(unl_files, strip_volatile=strip_volatile)
+    expected_cfg_files: set[Path] = set()
+    for rel_path, content in desired_cfgs.items():
+        dst_cfg = REPO_DIR / rel_path
+        dst_cfg.parent.mkdir(parents=True, exist_ok=True)
+        if not dst_cfg.exists() or dst_cfg.read_text(encoding="utf-8", errors="replace") != content:
+            dst_cfg.write_text(content, encoding="utf-8")
+        expected_cfg_files.add(dst_cfg.resolve())
 
     # Remove stale files in labs/ and configs/
     for base_dir, expected in (
@@ -320,26 +451,46 @@ def sync_labs_and_configs(unl_files: list[Path]) -> None:
                     pass
 
 
+def parse_porcelain_line(line: str) -> tuple[str, str, str | None]:
+    """Return (status_code, path, old_path_if_renamed)."""
+    code = line[:2].strip()
+    rest = line[3:].strip()
+    if " -> " in rest:
+        old_p, new_p = rest.split(" -> ", 1)
+        return code, new_p.strip('"'), old_p.strip('"')
+    return code, rest.strip('"'), None
+
+
 def build_commit_message(status_lines: list[str], custom_msg: str | None) -> str:
     if custom_msg:
         return custom_msg
 
     changed_labs: set[str] = set()
     changed_cfgs: list[str] = []
+    renamed_labs: list[str] = []
+
     for line in status_lines:
-        path_part = line[3:].strip().strip('"')
-        if " -> " in path_part:
-            path_part = path_part.split(" -> ", 1)[1].strip('"')
-        p = Path(path_part)
+        code, path_str, old_path_str = parse_porcelain_line(line)
+        p = Path(path_str)
+        is_pure_rename = code.startswith("R")
+
         if p.parts and p.parts[0] == "labs":
-            changed_labs.add(p.stem)
+            lab_rel = p.relative_to("labs").with_suffix("").as_posix()
+            changed_labs.add(lab_rel)
+            if is_pure_rename and old_path_str:
+                old_lab = Path(old_path_str).relative_to("labs").with_suffix("").as_posix()
+                renamed_labs.append(f"{old_lab} -> {lab_rel}")
         elif p.parts and p.parts[0] == "configs":
-            if len(p.parts) >= 2:
-                changed_labs.add(p.parts[1])
-            if p.suffix == ".cfg":
+            if len(p.parts) >= 3:
+                lab_rel = p.parent.relative_to("configs").as_posix()
+                changed_labs.add(lab_rel)
+            if p.suffix == ".cfg" and not is_pure_rename:
                 changed_cfgs.append(p.name)
 
     ts = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    if renamed_labs and not changed_cfgs:
+        ren_str = ", ".join(sorted(set(renamed_labs))[:3])
+        return f"sync: rename {ren_str} [{ts}]"
     if changed_labs:
         labs_str = ", ".join(sorted(changed_labs))
         if changed_cfgs:
@@ -347,6 +498,49 @@ def build_commit_message(status_lines: list[str], custom_msg: str | None) -> str
             return f"sync({labs_str}): update {cfgs_str} [{ts}]"
         return f"sync({labs_str}): update topology [{ts}]"
     return f"sync: update EVE-NG repository [{ts}]"
+
+
+def sync_with_remote(branch: str) -> int:
+    """Fetch origin and rebase if remote branch has new commits, then push."""
+    fetch = run_cmd(["git", "fetch", "origin", branch], cwd=REPO_DIR, timeout=60)
+    if fetch.returncode == 0:
+        ahead_check = run_cmd(
+            ["git", "rev-list", "--count", f"HEAD..origin/{branch}"],
+            cwd=REPO_DIR,
+            check=False,
+        )
+        remote_ahead = (
+            int(ahead_check.stdout.strip())
+            if ahead_check.returncode == 0 and ahead_check.stdout.strip().isdigit()
+            else 0
+        )
+        if remote_ahead > 0:
+            print(
+                f"[git] Remote origin/{branch} has {remote_ahead} newer commit(s); "
+                "rebasing local changes on top ..."
+            )
+            rb = run_cmd(
+                ["git", "pull", "--rebase", "origin", branch], cwd=REPO_DIR, timeout=60
+            )
+            if rb.returncode != 0:
+                run_cmd(["git", "rebase", "--abort"], cwd=REPO_DIR, check=False)
+                print(
+                    "[error] Automatic rebase hit a conflict and was aborted cleanly.\n"
+                    f"Run `cd {REPO_DIR} && git pull --rebase origin {branch}` to resolve manually.\n"
+                    f"{rb.stderr or rb.stdout}"
+                )
+                return rb.returncode
+
+    print(f"[git] Pushing branch '{branch}' to origin ...")
+    p = run_cmd(["git", "push", "-u", "origin", branch], cwd=REPO_DIR, timeout=60)
+    if p.returncode != 0:
+        print(f"[error] git push failed:\n{p.stderr or p.stdout}")
+        return p.returncode
+    out = (p.stderr or p.stdout).strip()
+    if out:
+        print(out)
+    print("[done] Synced to GitHub successfully.")
+    return 0
 
 
 def git_commit_and_push(custom_msg: str | None, push: bool) -> int:
@@ -373,17 +567,9 @@ def git_commit_and_push(custom_msg: str | None, push: bool) -> int:
         print("[git] No local file changes to commit.")
 
     if push:
-        print(f"[git] Pushing branch '{branch}' to origin ...")
-        p = run_cmd(["git", "push", "-u", "origin", branch], cwd=REPO_DIR, timeout=60)
-        if p.returncode != 0:
-            print(f"[error] git push failed:\n{p.stderr or p.stdout}")
-            return p.returncode
-        out = (p.stderr or p.stdout).strip()
-        if out:
-            print(out)
-        print("[done] Synced to GitHub successfully.")
-    else:
-        print("[done] Local sync complete (--no-push).")
+        return sync_with_remote(branch)
+
+    print("[done] Local sync complete (--no-push).")
     return 0
 
 
@@ -399,6 +585,11 @@ def main() -> int:
     )
     parser.add_argument("-m", "--message", dest="msg_opt", help="Git commit message.")
     parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview topology and config diffs without modifying the git repo or pushing.",
+    )
+    parser.add_argument(
         "--no-export",
         action="store_true",
         help="Skip exporting live running-configs from running nodes.",
@@ -407,6 +598,16 @@ def main() -> int:
         "--no-push",
         action="store_true",
         help="Commit locally without pushing to GitHub.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Continue committing/pushing even if one or more running nodes fail live config export.",
+    )
+    parser.add_argument(
+        "--keep-timestamps",
+        action="store_true",
+        help="Keep volatile Cisco '! Last configuration change at ...' timestamp lines.",
     )
     parser.add_argument(
         "--tenant",
@@ -427,9 +628,24 @@ def main() -> int:
 
     unl_files = sorted(EVENG_LABS_DIR.rglob("*.unl"))
     if not args.no_export:
-        export_running_configs(unl_files, tenant=args.tenant, lab_filter=args.lab)
+        export_errors = export_running_configs(
+            unl_files, tenant=args.tenant, lab_filter=args.lab
+        )
+        if export_errors and not args.force and not args.dry_run:
+            print(
+                "\n[abort] Sync aborted because live config export failed on one or more nodes.\n"
+                "Options:\n"
+                "  1. Fix the node state (or export via EVE-NG Web UI 'Export all CFGs') and retry;\n"
+                "  2. Run `eveng-sync --no-export` if you already exported in Web UI;\n"
+                "  3. Run `eveng-sync --force` to commit anyway with existing saved configs."
+            )
+            return 2
 
-    sync_labs_and_configs(unl_files)
+    strip_volatile = not args.keep_timestamps
+    if args.dry_run:
+        return preview_dry_run(unl_files, strip_volatile=strip_volatile)
+
+    sync_labs_and_configs(unl_files, strip_volatile=strip_volatile)
     commit_msg = args.msg_opt or args.message
     return git_commit_and_push(commit_msg, push=not args.no_push)
 
