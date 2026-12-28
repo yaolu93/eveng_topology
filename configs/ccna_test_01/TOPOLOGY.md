@@ -1,6 +1,6 @@
-# Lab: ccna_01
+# Lab: ccna_test_01
 
-- **Source**: `labs/ccna_01.unl`
+- **Source**: `labs/ccna_test_01.unl`
 - **Lab ID**: `6ea27067-bf2c-42ed-9bb8-a16dc07218b9`
 - **Author**: `yao`
 - **Version**: `1`

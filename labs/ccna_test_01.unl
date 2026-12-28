@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<lab name="ccna_01" id="6ea27067-bf2c-42ed-9bb8-a16dc07218b9" version="1" scripttimeout="300" lock="0" author="yao">
+<lab name="ccna_test_01" id="6ea27067-bf2c-42ed-9bb8-a16dc07218b9" version="1" scripttimeout="300" lock="0" author="yao">
   <topology>
     <nodes>
       <node id="1" name="R1" type="qemu" template="vios" image="vios-adventerprisek9-m.spa.158-3.m2" console="telnet" cpu="1" cpulimit="0" ram="1024" ethernet="4" uuid="7525a938-34f1-4b06-aab3-a8db29199e9f" qemu_options="-machine type=pc,accel=kvm -serial mon:stdio -nographic -no-user-config -nodefaults -rtc base=utc -cpu host" qemu_version="2.4.0" qemu_arch="x86_64" delay="0" icon="Router-2D-Gen-White-S.svg" config="0" left="462" top="360"/>
