@@ -16,6 +16,8 @@ This lab models a small enterprise network for network operations, troubleshooti
 
 See [topology.md](topology.md) for node and link details and [ip-plan.md](ip-plan.md) for the frozen VLAN/IP plan v1.
 
+See [learning-log.md](learning-log.md) for each session plan, task purpose/motivation, expected skills, and completed outcomes.
+
 ## Planned stages
 
 1. Topology, VLAN, and IP design
