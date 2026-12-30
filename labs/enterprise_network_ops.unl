@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<lab name="enterprise_network_ops" id="9a89e571-0eee-4d9e-8bf8-0153d8da82d9" version="1" scripttimeout="300" lock="0" author="Achilles">
+  <description>enterprise network lab</description>
+  <topology>
+    <nodes>
+      <node id="1" name="R-ISP" type="qemu" template="vios" image="vios-adventerprisek9-m.spa.158-3.m2" console="telnet" cpu="1" cpulimit="0" ram="1024" ethernet="4" uuid="6aa3d787-22e1-4ec0-9ffb-eb772ac00cec" qemu_options="-machine type=pc,accel=kvm -serial mon:stdio -nographic -no-user-config -nodefaults -rtc base=utc -cpu host" qemu_version="2.4.0" qemu_arch="x86_64" delay="0" icon="Router-2D-Gen-White-S.svg" config="0" left="921" top="81">
+        <interface id="0" name="Gi0/0" type="ethernet" network_id="1"/>
+      </node>
+      <node id="2" name="R1" type="qemu" template="vios" image="vios-adventerprisek9-m.spa.158-3.m2" console="telnet" cpu="1" cpulimit="0" ram="1024" ethernet="4" uuid="dc5dc26d-7421-4ed9-b7a4-1aac630cda8d" qemu_options="-machine type=pc,accel=kvm -serial mon:stdio -nographic -no-user-config -nodefaults -rtc base=utc -cpu host" qemu_version="2.4.0" qemu_arch="x86_64" delay="0" icon="Router-2D-Gen-White-S.svg" config="0" left="918" top="288">
+        <interface id="0" name="Gi0/0" type="ethernet" network_id="1"/>
+        <interface id="1" name="Gi0/1" type="ethernet" network_id="2"/>
+        <interface id="2" name="Gi0/2" type="ethernet" network_id="3"/>
+      </node>
+      <node id="3" name="D1" type="qemu" template="viosl2" image="viosl2-adventerprisek9-m-v152_6_0_81_e-20190423" console="telnet" cpu="1" cpulimit="0" ram="1024" ethernet="8" uuid="7df1dfad-3a9b-4d5d-8473-b709e715f789" qemu_options="-machine type=pc,accel=kvm -serial mon:stdio -nographic -no-user-config -nodefaults -rtc base=utc -cpu host" qemu_version="2.4.0" qemu_arch="x86_64" delay="0" icon="Switch-2D-L3-Generic-S.svg" config="0" left="744" top="462">
+        <interface id="0" name="Gi0/0" type="ethernet" network_id="2"/>
+        <interface id="1" name="Gi0/1" type="ethernet" network_id="4"/>
+        <interface id="2" name="Gi0/2" type="ethernet" network_id="5"/>
+        <interface id="3" name="Gi0/3" type="ethernet" network_id="6"/>
+        <interface id="4" name="Gi1/0" type="ethernet" network_id="8"/>
+      </node>
+      <node id="4" name="D2" type="qemu" template="viosl2" image="viosl2-adventerprisek9-m-v152_6_0_81_e-20190423" console="telnet" cpu="1" cpulimit="0" ram="1024" ethernet="8" uuid="a0c32098-fa32-4af6-8706-1a26af4f9b46" qemu_options="-machine type=pc,accel=kvm -serial mon:stdio -nographic -no-user-config -nodefaults -rtc base=utc -cpu host" qemu_version="2.4.0" qemu_arch="x86_64" delay="0" icon="Switch-2D-L3-Generic-S.svg" config="0" left="1137" top="471">
+        <interface id="0" name="Gi0/0" type="ethernet" network_id="3"/>
+        <interface id="1" name="Gi0/1" type="ethernet" network_id="4"/>
+        <interface id="2" name="Gi0/2" type="ethernet" network_id="5"/>
+        <interface id="3" name="Gi0/3" type="ethernet" network_id="7"/>
+        <interface id="4" name="Gi1/0" type="ethernet" network_id="9"/>
+      </node>
+      <node id="5" name="A1" type="qemu" template="viosl2" image="viosl2-adventerprisek9-m-v152_6_0_81_e-20190423" console="telnet" cpu="1" cpulimit="0" ram="1024" ethernet="8" uuid="da9abcc1-af52-446c-86ec-aed0ce1bfbf9" qemu_options="-machine type=pc,accel=kvm -serial mon:stdio -nographic -no-user-config -nodefaults -rtc base=utc -cpu host" qemu_version="2.4.0" qemu_arch="x86_64" delay="0" icon="Switch-2D-L3-Generic-S.svg" config="0" left="747" top="687">
+        <interface id="0" name="Gi0/0" type="ethernet" network_id="6"/>
+        <interface id="1" name="Gi0/1" type="ethernet" network_id="7"/>
+        <interface id="2" name="Gi0/2" type="ethernet" network_id="10"/>
+      </node>
+      <node id="6" name="A2" type="qemu" template="viosl2" image="viosl2-adventerprisek9-m-v152_6_0_81_e-20190423" console="telnet" cpu="1" cpulimit="0" ram="1024" ethernet="8" uuid="adf2d446-39d0-4834-9da6-da715e870f25" qemu_options="-machine type=pc,accel=kvm -serial mon:stdio -nographic -no-user-config -nodefaults -rtc base=utc -cpu host" qemu_version="2.4.0" qemu_arch="x86_64" delay="0" icon="Switch-2D-L3-Generic-S.svg" config="0" left="1137" top="699">
+        <interface id="0" name="Gi0/0" type="ethernet" network_id="8"/>
+        <interface id="1" name="Gi0/1" type="ethernet" network_id="9"/>
+        <interface id="2" name="Gi0/2" type="ethernet" network_id="11"/>
+        <interface id="3" name="Gi0/3" type="ethernet" network_id="12"/>
+      </node>
+      <node id="7" name="PC1" type="vpcs" template="vpcs" image="" ethernet="1" delay="0" icon="PC-2D-Desktop-Generic-S.svg" config="0" left="747" top="876">
+        <interface id="0" name="eth0" type="ethernet" network_id="10"/>
+      </node>
+      <node id="8" name="PC2" type="vpcs" template="vpcs" image="" ethernet="1" delay="0" icon="PC-2D-Desktop-Generic-S.svg" config="0" left="1137" top="882">
+        <interface id="0" name="eth0" type="ethernet" network_id="11"/>
+      </node>
+      <node id="9" name="SRV1" type="qemu" template="linux" image="linux-ubuntu-24.04-server" console="vnc" cpu="2" cpulimit="0" ram="2048" ethernet="2" uuid="82c88f7d-56cf-4433-bd94-7c0b36e56b78" firstmac="00:50:00:00:09:00" qemu_options="-machine type=pc,accel=kvm -vga std -usbdevice tablet -boot order=cd -cpu host" qemu_version="2.12.0" qemu_arch="x86_64" qemu_nic="virtio-net-pci" delay="0" icon="Server_Linux.png" config="0" left="1392" top="699">
+        <interface id="0" name="e0" type="ethernet" network_id="12"/>
+      </node>
+    </nodes>
+    <networks>
+      <network id="1" type="bridge" name="Net-R-ISPiface_0" left="507" top="121" visibility="0" icon="lan.png"/>
+      <network id="2" type="bridge" name="Net-R1iface_1" left="374" top="328" visibility="0" icon="lan.png"/>
+      <network id="3" type="bridge" name="Net-R1iface_2" left="288" top="328" visibility="0" icon="lan.png"/>
+      <network id="4" type="bridge" name="Net-D1iface_1" left="459" top="502" visibility="0" icon="lan.png"/>
+      <network id="5" type="bridge" name="Net-D1iface_2" left="328" top="502" visibility="0" icon="lan.png"/>
+      <network id="6" type="bridge" name="Net-A1iface_0" left="524" top="721" visibility="0" icon="lan.png"/>
+      <network id="7" type="bridge" name="Net-A1iface_1" left="325" top="727" visibility="0" icon="lan.png"/>
+      <network id="8" type="bridge" name="Net-A2iface_0" left="701" top="739" visibility="0" icon="lan.png"/>
+      <network id="9" type="bridge" name="Net-A2iface_1" left="440" top="739" visibility="0" icon="lan.png"/>
+      <network id="10" type="bridge" name="Net-PC1iface_0" left="271" top="910" visibility="0" icon="lan.png"/>
+      <network id="11" type="bridge" name="Net-PC2iface_0" left="733" top="926" visibility="0" icon="lan.png"/>
+      <network id="12" type="bridge" name="Net-SRV1iface_0" left="1028" top="715" visibility="0" icon="lan.png"/>
+    </networks>
+  </topology>
+</lab>
